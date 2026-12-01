@@ -105,6 +105,21 @@ function getDailyName() {
   return shuffled[(d - 1) % shuffled.length];
 }
 
+async function getPinnedDailyWord(date) {
+  const candidate = getAnswerWord(getDailyName());
+  // On the first deployment, preserve any answer already played today.
+  const { rows } = await pool.query(
+    `INSERT INTO daily_answers (date, word)
+     VALUES ($1, COALESCE(
+       (SELECT word FROM games WHERE date = $1 AND mode = 'daily'
+        ORDER BY started_at, id LIMIT 1), $2))
+     ON CONFLICT (date) DO UPDATE SET word = daily_answers.word
+     RETURNING word`,
+    [date, candidate]
+  );
+  return rows[0].word;
+}
+
 function getEmployeeInfo(firstName) {
   return EMPLOYEE_MAP[firstName.toUpperCase()] || null;
 }
@@ -242,7 +257,11 @@ app.post("/api/game/start", async (req, res) => {
     const randomFirst = PERMITFLOW_NAMES[Math.floor(Math.random() * PERMITFLOW_NAMES.length)];
     word = getAnswerWord(randomFirst);
   } else {
-    word = getAnswerWord(getDailyName());
+    try { word = await getPinnedDailyWord(today); }
+    catch (err) {
+      console.error("[game/start] daily answer error:", err.message);
+      return res.status(503).json({ error: "Daily game unavailable" });
+    }
   }
 
   // If user is logged in, check if they already played today
@@ -261,8 +280,8 @@ app.post("/api/game/start", async (req, res) => {
           `INSERT INTO games (user_id, date, word, status, session_id, mode)
            VALUES ($1, $2, $3, 'playing', $4, 'daily')
            ON CONFLICT (user_id, date) WHERE mode = 'daily' DO UPDATE
-             SET session_id = EXCLUDED.session_id, word = EXCLUDED.word
-           RETURNING id, status, started_at`,
+             SET session_id = EXCLUDED.session_id
+           RETURNING id, status, started_at, word`,
           [userId, today, word, sessionId]
         );
       } else {
@@ -274,6 +293,7 @@ app.post("/api/game/start", async (req, res) => {
         );
       }
       const gameId = gameRes.rows[0].id;
+      if (mode === "daily") word = gameRes.rows[0].word;
       sessions.set(sessionId, {
         word,
         wordLength: word.length,

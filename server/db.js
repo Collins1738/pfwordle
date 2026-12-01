@@ -48,6 +48,12 @@ async function migrate() {
       guessed_at TIMESTAMPTZ DEFAULT NOW()
     );
 
+    -- Pin each day's answer so roster and avatar syncs cannot change it mid-day.
+    CREATE TABLE IF NOT EXISTS daily_answers (
+      date DATE PRIMARY KEY,
+      word TEXT NOT NULL
+    );
+
     -- Explicit sound-control changes, including anonymous players.
     CREATE TABLE IF NOT EXISTS sound_toggle_events (
       id BIGSERIAL PRIMARY KEY,
