@@ -932,45 +932,75 @@ app.get("/api/leaderboard/alltime", async (req, res) => {
   }
 });
 
+function getCurrentWeekBounds() {
+  // Get Monday–Friday of current week in ET
+  // All arithmetic done in UTC to avoid timezone shift when converting back via getETDate()
+  const todayET = getETDate();
+  const [ty, tm, td] = todayET.split("-").map(Number);
+  const nowUTC = new Date(Date.UTC(ty, tm - 1, td));
+  const day = nowUTC.getUTCDay(); // 0=Sun, 1=Mon...
+  const mondayOffset = day === 0 ? -6 : 1 - day;
+  const mondayUTC = new Date(Date.UTC(ty, tm - 1, td + mondayOffset));
+  const fridayUTC = new Date(Date.UTC(ty, tm - 1, td + mondayOffset + 4));
+  const mondayStr = mondayUTC.toISOString().slice(0, 10);
+  const fridayStr = fridayUTC.toISOString().slice(0, 10);
+  return { todayET, mondayStr, fridayStr };
+}
+
+async function getWeeklyLeaderboard(limit) {
+  const { todayET, mondayStr, fridayStr } = getCurrentWeekBounds();
+  const { rows } = await pool.query(
+    `SELECT u.name, u.avatar_url,
+            COALESCE(SUM(g.score), 0) AS total_score,
+            COUNT(*) FILTER (WHERE g.status = 'won') AS wins,
+            COUNT(*) AS played,
+            COALESCE(SUM(g.guess_count), 0) AS total_guesses,
+            SUM(g.duration_seconds) AS total_duration_seconds,
+            e.name AS employee_full_name,
+            COALESCE(e.slack_title, e.title) AS employee_title,
+            e.department AS employee_department,
+            e.tenure_months AS employee_tenure_months
+     FROM games g
+     JOIN users u ON u.id = g.user_id
+     LEFT JOIN employees e ON e.email = u.email OR (e.email IS NULL AND e.name = u.name)
+     WHERE g.mode = 'daily'
+       AND g.date >= $1 AND g.date <= $2
+       AND g.status IN ('won', 'lost')
+       AND g.date != ALL($3::date[])
+     GROUP BY u.id, u.name, u.avatar_url, e.name, e.slack_title, e.title, e.department, e.tenure_months
+     ORDER BY total_score DESC, total_guesses ASC, total_duration_seconds ASC
+     LIMIT $4`,
+    [mondayStr, fridayStr, NFL_HOLIDAYS, limit]
+  );
+  return { todayET, mondayStr, fridayStr, rows };
+}
+
 // GET /api/leaderboard/weekly — Mon–Fri current week, ranked by total score
 app.get("/api/leaderboard/weekly", async (req, res) => {
   try {
-    // Get Monday–Friday of current week in ET
-    // All arithmetic done in UTC to avoid timezone shift when converting back via getETDate()
-    const todayET = getETDate();
-    const [ty, tm, td] = todayET.split("-").map(Number);
-    const nowUTC = new Date(Date.UTC(ty, tm - 1, td));
-    const day = nowUTC.getUTCDay(); // 0=Sun, 1=Mon...
-    const mondayOffset = day === 0 ? -6 : 1 - day;
-    const mondayUTC = new Date(Date.UTC(ty, tm - 1, td + mondayOffset));
-    const fridayUTC = new Date(Date.UTC(ty, tm - 1, td + mondayOffset + 4));
-    const mondayStr = mondayUTC.toISOString().slice(0, 10);
-    const fridayStr = fridayUTC.toISOString().slice(0, 10);
-
-    const { rows } = await pool.query(
-      `SELECT u.name, u.avatar_url,
-              COALESCE(SUM(g.score), 0) AS total_score,
-              COUNT(*) FILTER (WHERE g.status = 'won') AS wins,
-              COUNT(*) AS played,
-              COALESCE(SUM(g.guess_count), 0) AS total_guesses,
-              SUM(g.duration_seconds) AS total_duration_seconds,
-              e.name AS employee_full_name,
-              COALESCE(e.slack_title, e.title) AS employee_title,
-              e.department AS employee_department,
-              e.tenure_months AS employee_tenure_months
-       FROM games g
-       JOIN users u ON u.id = g.user_id
-       LEFT JOIN employees e ON e.email = u.email OR (e.email IS NULL AND e.name = u.name)
-       WHERE g.mode = 'daily'
-         AND g.date >= $1 AND g.date <= $2
-         AND g.status IN ('won', 'lost')
-         AND g.date != ALL($3::date[])
-       GROUP BY u.id, u.name, u.avatar_url, e.name, e.slack_title, e.title, e.department, e.tenure_months
-       ORDER BY total_score DESC, total_guesses ASC, total_duration_seconds ASC
-       LIMIT 50`,
-      [mondayStr, fridayStr, NFL_HOLIDAYS]
-    );
+    const { rows } = await getWeeklyLeaderboard(50);
     res.json(rows);
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// GET /api/top3 — public, bot-friendly current-week podium
+app.get("/api/top3", async (req, res) => {
+  try {
+    const { todayET, mondayStr, fridayStr, rows } = await getWeeklyLeaderboard(3);
+    res.json({
+      weekStart: mondayStr,
+      weekEnd: fridayStr,
+      asOf: todayET,
+      leaders: rows.map((row, index) => ({
+        rank: index + 1,
+        name: row.name,
+        totalScore: Number(row.total_score),
+        wins: Number(row.wins),
+        played: Number(row.played),
+      })),
+    });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
