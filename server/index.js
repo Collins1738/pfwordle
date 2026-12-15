@@ -985,8 +985,8 @@ app.get("/api/leaderboard/weekly", async (req, res) => {
   }
 });
 
-// GET /api/leaderboard/weekly/top3 — public, bot-friendly current-week podium
-app.get("/api/leaderboard/weekly/top3", async (req, res) => {
+// GET /api/top3 — public, bot-friendly current-week podium
+app.get("/api/top3", async (req, res) => {
   try {
     const { todayET, mondayStr, fridayStr, rows } = await getWeeklyLeaderboard(3);
     res.json({

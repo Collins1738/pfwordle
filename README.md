@@ -2,7 +2,7 @@
 
 ## Public weekly top three
 
-`GET /api/leaderboard/weekly/top3` returns the current Monday–Friday leaderboard in America/New_York, with at most three ranked players. No authentication or query parameters are required. Scores follow the same ranking and NFL holiday exclusions as `/api/leaderboard/weekly`.
+`GET /api/top3` returns the current Monday–Friday leaderboard in America/New_York, with at most three ranked players. No authentication or query parameters are required. Scores follow the same ranking and NFL holiday exclusions as `/api/leaderboard/weekly`.
 
 ```json
 {
